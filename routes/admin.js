@@ -59,4 +59,41 @@ router.delete('/outages/:id', async (req, res) => {
   }
 });
 
+// DELETE /api/admin/users/:id — delete a normal user and all their inputs
+router.delete('/users/:id', requireAuth, requireAdmin, async (req, res) => {
+  const targetId = Number(req.params.id);
+  const client = await pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    // Verify user exists and is not an admin
+    const check = await client.query('SELECT id, role FROM users WHERE id = $1', [targetId]);
+    if (!check.rows.length) {
+      await client.query('ROLLBACK');
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    if (check.rows[0].role === 'admin') {
+      await client.query('ROLLBACK');
+      return res.status(403).json({ error: 'Admin accounts cannot be deleted.' });
+    }
+
+    // Delete all inputs linked to this user
+    await client.query('DELETE FROM comments WHERE user_id = $1', [targetId]);
+    await client.query('DELETE FROM outage_confirmations WHERE user_id = $1', [targetId]);
+    await client.query('DELETE FROM outages WHERE user_id = $1', [targetId]);
+
+    // Finally delete the user
+    await client.query('DELETE FROM users WHERE id = $1', [targetId]);
+
+    await client.query('COMMIT');
+    res.json({ message: 'User and all associated inputs deleted successfully.' });
+  } catch (err) {
+    await client.query('ROLLBACK');
+    console.error('Error deleting user:', err.message);
+    res.status(500).json({ error: 'Failed to delete user.' });
+  } finally {
+    client.release();
+  }
+});
 module.exports = router;
