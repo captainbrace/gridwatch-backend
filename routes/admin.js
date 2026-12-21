@@ -35,6 +35,86 @@ router.get('/metrics', async (_req, res) => {
   }
 });
 
+// PATCH /api/admin/users/:id/role — promote a standard user to admin
+router.patch('/users/:id/role', requireAuth, requireAdmin, async (req, res) => {
+  const targetId = Number(req.params.id);
+  const { role } = req.body;
+
+  if (!Number.isInteger(targetId)) {
+    return res.status(400).json({ error: 'Invalid user ID.' });
+  }
+
+  if (role !== 'admin') {
+    return res.status(400).json({ error: 'Only promotion to admin is allowed.' });
+  }
+
+  try {
+    const check = await pool.query('SELECT id, role FROM users WHERE id = $1', [targetId]);
+    if (!check.rows.length) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    if (check.rows[0].role === 'admin') {
+      return res.status(400).json({ error: 'User is already an admin.' });
+    }
+
+    const result = await pool.query(
+      `UPDATE users
+       SET role = 'admin'
+       WHERE id = $1
+       RETURNING id, full_name, email, role, default_area, backup_type, created_at`,
+      [targetId]
+    );
+
+    res.json({
+      message: `${result.rows[0].full_name} has been promoted to admin.`,
+      user: result.rows[0]
+    });
+  } catch (err) {
+    console.error('Error promoting user:', err.message);
+    res.status(500).json({ error: 'Failed to promote user.' });
+  }
+});
+
+// GET /api/admin/users — list all users for the Admin dashboard
+router.get('/users', requireAuth, requireAdmin, async (req, res) => {
+  try {
+    const result = await pool.query(`
+      SELECT id, full_name, email, role, default_area, backup_type, created_at
+      FROM users
+      ORDER BY created_at DESC
+    `);
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Error fetching users:', err.message);
+    res.status(500).json({ error: 'Failed to load users.' });
+  }
+});
+
+// PATCH /api/admin/users/:id/role — upgrade a user to admin
+router.patch('/users/:id/role', requireAuth, requireAdmin, async (req, res) => {
+  const targetId = Number(req.params.id);
+  const { role } = req.body;
+
+  if (!['user', 'admin'].includes(role)) {
+    return res.status(400).json({ error: 'Invalid role.' });
+  }
+
+  try {
+    const result = await pool.query(
+      `UPDATE users SET role = $1 WHERE id = $2
+       RETURNING id, full_name, email, role, default_area, backup_type`,
+      [role, targetId]
+    );
+    if (!result.rows.length) {
+      return res.status(404).json({ error: 'User not found.' });
+    }
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Error updating user role:', err.message);
+    res.status(500).json({ error: 'Failed to update user role.' });
+  }
+});
+
 // PATCH /api/admin/outages/:id/verify
 router.patch('/outages/:id/verify', async (req, res) => {
   try {
